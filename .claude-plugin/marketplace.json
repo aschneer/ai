@@ -1,0 +1,37 @@
+{
+  "name": "aschneer",
+  "owner": { "name": "Andrew Schneer" },
+  "description": "Andrew Schneer's personal skills",
+  "plugins": [
+    {
+      "name": "dev",
+      "description": "PRD, architecture document, and clean-code standards",
+      "source": "./",
+      "skills": ["./skills/prd", "./skills/archdoc", "./skills/developer"]
+    },
+    {
+      "name": "research",
+      "description": "Research with live source checks and citations",
+      "source": "./",
+      "skills": ["./skills/research"]
+    },
+    {
+      "name": "schedule",
+      "description": "Project scheduling from YAML files with critical-path calculation; needs Python and uv",
+      "source": "./",
+      "skills": ["./skills/schedule"]
+    },
+    {
+      "name": "election-research",
+      "description": "Candidate research and voting guide based on your own values",
+      "source": "./",
+      "skills": ["./skills/election-research"]
+    },
+    {
+      "name": "test",
+      "description": "Audits of a codebase's tests: behavioral coverage and requirements traceability",
+      "source": "./",
+      "skills": ["./skills/specmap", "./skills/testmap"]
+    }
+  ]
+}
