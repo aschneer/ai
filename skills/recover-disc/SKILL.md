@@ -52,7 +52,8 @@ and 50 at 30.
 
 *Example, one damaged DVD on two USB drives:* on an Optiarc drive, ordinary Windows reads took
 about 160 seconds to fail at each bad spot, then read the same spots instantly in a later run.
-A Sony drive that worked with other discs never recognised this one.
+A Sony drive that worked with other discs never recognised this one, though too little USB power
+may have been the reason.
 
 *Example, timeouts:* on another DVD, good reads after a long jump took 0.5 to 0.7 seconds. Bad
 spots that had held the drive for 163 seconds were cut off at 5, and the next good read was
@@ -66,6 +67,9 @@ python -I "<this skill's folder>/scripts/recover.py" <command>
 ```
 
 Give full paths for both the script and the ISO, so it works from any folder.
+
+**From WSL**, run it with Windows Python (`python.exe`) and give the ISO as a Windows path
+(`C:\...`). Linux Python cannot reach the drive.
 
 | Command | Does |
 |---|---|
@@ -89,6 +93,8 @@ Give full paths for both the script and the ISO, so it works from any folder.
    neither, use the folder Claude was opened in. If an ISO is already at that path, continue it.
 2. Follow the timeout ladder below. Start each run in the background. Nothing else may use that
    drive meanwhile, including Explorer copies or a second run.
+   After any change of disc, drive or cable, make the first run `--minutes 1`. Go longer only if
+   it gains data.
 3. After each run, report the `Start` and `End` lines, the timeout, and any failures. Then
    choose:
 
@@ -96,12 +102,23 @@ Give full paths for both the script and the ISO, so it works from any folder.
 |---|---|
 | `Time limit reached` | Same command and timeout again: the step is not finished |
 | `Pass finished` | `check`, to see whether the gaps matter. If they do, next step of the ladder |
-| Nearly every read fails in the fast pass | The timeout is too short, or the drive is still busy after a cut-off. Stop, and use a longer timeout |
+| Nearly every read fails | Stop, and `probe` a sector the image already has, with `--timeout 10`. If that fails too, suspect the drive: see *Drive trouble*. If it reads, the timeout may be too short, or this area is badly damaged |
 | Two steps in a row gain nothing | Clean and reinsert the disc, then `retry` at 5 seconds. If that gains nothing, try any other drive with the *same image* |
 | Exit code 3 | The drive hung. It may need a few minutes, or an eject, before the next run |
 | `info` says 1 sector, or Windows shows no files | See "Discs that look empty" |
-| `No readable disc` or `Cannot open drive` | Ask the user to check the disc and drive |
+| `No readable disc` or `Cannot open drive` | See *Drive trouble* |
 | `Windows refused a direct command` | Not damage, and nothing was marked failed. Another program may be using the drive |
+
+### Drive trouble
+
+Suspect the drive before the disc if it drops off Windows, does not recognise a disc, or fails
+on sectors it read before. Too little USB power can cause all of these, mostly while a disc
+spins up. Ask the user to try, in order:
+
+1. Plug the drive straight into the computer, not a hub. If it has a second USB plug for power,
+   connect that too, to a wall charger if possible.
+2. Reinsert the disc, and wait for the drive to settle.
+3. Try another drive with the *same image*.
 
 ### The timeout ladder
 
@@ -162,6 +179,16 @@ the inner ring. None is proof, so run `tracks DRIVE` before calling a disc blank
 
 *Example:* a camcorder DVD-R showed 1 sector. Its first 12,272 sectors were reserved and
 empty, and two recordings after them (617 MB) copied with no failures.
+
+## Video DVDs
+
+Judge a video DVD by what is missing, not by the percentage: the gaps may be only credits or
+menus. `VTS_nn_0.IFO` gives the length and sectors of each clip (cell), and the map shows which
+are complete. Tell the user early what is already watchable, and offer to extract it:
+
+- Copy a clip's sectors from the ISO into `ffmpeg -fflags +genpts -f mpeg -i - -c copy`, which
+  does not re-encode. Decode the result in full to check it.
+- For a partial clip, leave out the unread sectors and put `partial` in its name.
 
 ## Good to know
 

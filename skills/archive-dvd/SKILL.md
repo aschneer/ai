@@ -7,7 +7,8 @@ description: Use when a home-video DVD is loaded or mentioned and should be copi
 
 **Currently supported on Windows only.** The scripts do not work as written on Linux: they
 cannot find MakeMKV or a loaded disc there. On a system other than Windows, say so before
-running anything.
+running anything. **WSL is the exception:** run them with Windows Python (`python.exe`) and give
+folders as Windows paths (`C:\...`).
 
 Each disc gets its own folder in the root, named exactly as the disc is. The root is the
 folder the user gives, passed as `--root`, or else the folder Claude was opened in:
@@ -33,6 +34,9 @@ python -I "<this skill's folder>/scripts/dvd.py" <command> --root "<root>"
 Give full paths for the script and the root, so it works from any folder. `--root` is required,
 except for the commands below that take paths.
 
+**Check the disc first**, with `recover.py pace <DRIVE>` from the `recover-disc` skill. If every
+read is good, archive it. If not, use `recover-disc` instead.
+
 | Command | Does |
 |---|---|
 | `all` | ISO, MKVs and menu images: the usual request |
@@ -53,6 +57,8 @@ Never raise `--minlength` above 0: MakeMKV's default of 120 seconds silently dro
 
 Each MKV is dated (inside the file and as its modified time) with when its title's first recording was made, and named for it
 (`2005_09_13_16H10M44S.mkv`, 24-hour clock). `all` does this; `mkv` does it if the ISO is already there.
+On a DVD made on a computer, such as with iMovie, the date is when the DVD was made, not when it
+was filmed. Tell the user if the menus or the video suggest that.
 
 ## Check before reporting
 
