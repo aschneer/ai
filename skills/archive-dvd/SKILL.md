@@ -69,3 +69,14 @@ Open every menu image.
 Report the folder, the MKV count against the disc's title count, and the menu page count.
 
 Requires MakeMKV and ffmpeg (`winget install ffmpeg`).
+
+## Changing the code
+
+Run the tests from this skill's folder:
+
+```
+python -m unittest discover -s tests
+```
+
+The discs, MakeMKV and ffmpeg are all fakes, so also try `info` with a real disc after
+changing `makemkv.py`.

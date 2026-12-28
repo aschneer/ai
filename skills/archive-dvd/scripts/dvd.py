@@ -18,6 +18,7 @@ Finished steps are skipped on a rerun. Nothing existing is overwritten.
 import argparse
 import shutil
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +30,8 @@ from dates import stamp_mkvs  # noqa: E402
 from disc import info_files, title_count  # noqa: E402
 from menus import extract_menus, find_ffmpeg  # noqa: E402
 
+COMMANDS = ["info", "iso", "mkv", "menus", "dates", "all"]
+
 
 @dataclass
 class Disc:
@@ -38,26 +41,32 @@ class Disc:
     folder: Path
 
     @property
-    def makemkv_dir(self):
+    def source(self) -> Path:
+        return makemkv.device_root(self.device)
+
+    @property
+    def makemkv_dir(self) -> Path:
         return self.folder / "makemkv"
 
     @property
-    def iso(self):
+    def iso(self) -> Path:
         return self.makemkv_dir / f"{self.name}.iso"
 
     @property
-    def menu_dir(self):
+    def menu_dir(self) -> Path:
         return self.makemkv_dir / "dvd_menus"
 
 
-def check_name(name):
+def check_name(name: str) -> str:
     if not name or name in (".", "..") or any(c in '<>:"/\\|?*' for c in name):
         raise SystemExit(f"Disc name {name!r} cannot be a folder name. Pass --name.")
     return name
 
 
-def choose_disc(found, wanted):
-    matches = [d for d in found if wanted is None or d[0] == wanted]
+def choose_disc(
+    found: list[makemkv.LoadedDisc], wanted: int | None
+) -> makemkv.LoadedDisc:
+    matches = [disc for disc in found if wanted is None or disc.drive == wanted]
     if not matches:
         raise SystemExit("No DVD-Video disc found. Load one and wait for the drive.")
     if len(matches) > 1:
@@ -65,67 +74,68 @@ def choose_disc(found, wanted):
     return matches[0]
 
 
-def current_disc(args):
-    drive, label, device = choose_disc(makemkv.loaded_discs(), args.drive)
-    name = check_name((args.name or label).strip())
-    disc = Disc(drive, device, name, args.root.resolve() / name)
-    if disc.iso.exists() and info_files(str(disc.iso)) != info_files(device + "\\"):
+def current_disc(args: argparse.Namespace) -> Disc:
+    loaded = choose_disc(makemkv.loaded_discs(), args.drive)
+    name = check_name((args.name or loaded.name).strip())
+    disc = Disc(loaded.drive, loaded.device, name, args.root.resolve() / name)
+    if disc.iso.exists() and info_files(disc.iso) != info_files(disc.source):
         raise SystemExit(f"{disc.iso} is from a DIFFERENT disc with the same name. "
                          "Rerun with --name.")
     return disc
 
 
-def fresh_folder(path):
+def fresh_folder(path: Path) -> Path:
     """An empty folder for unfinished output, so finished files are always complete."""
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     return path
 
 
-def make_iso(disc):
+def make_iso(disc: Disc) -> None:
     if disc.iso.exists():
         print("ISO: already there, matches this disc.")
         return
     print("ISO: creating...", flush=True)
     partial = fresh_folder(disc.makemkv_dir / "partial")
-    temp = partial / disc.iso.name
-    if not makemkv.backup_iso(disc.drive, temp):
+    unfinished = partial / disc.iso.name
+    if not makemkv.backup_iso(disc.drive, unfinished):
         raise SystemExit(f"ISO creation FAILED. Unfinished output is in {partial}")
-    temp.rename(disc.iso)
+    unfinished.rename(disc.iso)
     partial.rmdir()
 
 
-def make_mkvs(disc):
-    titles = title_count(disc.device + "\\")
-    existing = list(disc.makemkv_dir.glob("*.mkv"))
-    if existing:
+def extract_mkvs(disc: Disc, titles: int) -> None:
+    print(f"MKV: extracting {titles} titles from the disc...", flush=True)
+    partial = fresh_folder(disc.makemkv_dir / "partial")
+    succeeded = makemkv.extract_titles(disc.drive, partial)
+    made = list(partial.iterdir())
+    if not succeeded or len(made) < titles:
+        raise SystemExit(f"MKV extraction INCOMPLETE: {len(made)} of {titles}, "
+                         f"in {partial}")
+    for path in made:
+        path.rename(disc.makemkv_dir / path.name)
+    partial.rmdir()
+
+
+def make_mkvs(disc: Disc) -> None:
+    titles = title_count(disc.source)
+    if any(disc.makemkv_dir.glob("*.mkv")):
         print("MKV: files already there, not extracting again.")
     else:
-        print(f"MKV: extracting {titles} titles from the disc...", flush=True)
-        partial = fresh_folder(disc.makemkv_dir / "partial")
-        ok = makemkv.extract_titles(disc.drive, partial)
-        made = list(partial.iterdir())
-        if not ok or len(made) < titles:
-            raise SystemExit(f"MKV extraction INCOMPLETE: {len(made)} of {titles}, "
-                             f"in {partial}")
-        for f in made:
-            f.rename(disc.makemkv_dir / f.name)
-        partial.rmdir()
-        existing = made
-    if len(existing) < titles:
-        raise SystemExit(f"MKV: {len(existing)} files for {titles} titles. "
-                         "SOME ARE MISSING.")
-    print(f"MKV: {len(existing)} files for {titles} titles on the disc.")
+        extract_mkvs(disc, titles)
+    count = len(list(disc.makemkv_dir.glob("*.mkv")))
+    if count < titles:
+        raise SystemExit(f"MKV: {count} files for {titles} titles. SOME ARE MISSING.")
+    print(f"MKV: {count} files for {titles} titles on the disc.")
 
 
-def make_menus(source, out):
-    out = Path(out)
+def make_menus(source: Path, out: Path) -> None:
     if out.is_dir() and any(out.iterdir()):
         print(f"Menus: {out} is not empty, leaving it as it is.")
         return
     print("Menus: extracting...", flush=True)
     partial = fresh_folder(out.parent / "partial_menus")
-    saved, failed = extract_menus(str(source), str(partial))
+    saved, failed = extract_menus(source, partial)
     if failed or not saved:
         raise SystemExit(f"Menus FAILED: {saved} saved, {failed} failed, in {partial}")
     if out.exists():
@@ -134,11 +144,12 @@ def make_menus(source, out):
     print(f"Menus: {saved} images in {out}")
 
 
-def parse_args(argv):
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["info", "iso", "mkv", "menus", "dates", "all"])
-    parser.add_argument("paths", nargs="*", help="menus: SOURCE OUT; dates: FOLDER")
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=COMMANDS)
+    parser.add_argument("paths", nargs="*", type=Path,
+                        help="menus: SOURCE OUT; dates: FOLDER")
     parser.add_argument("--root", type=Path,
                         help="where disc folders go; required unless paths are given")
     parser.add_argument("--drive", type=int)
@@ -152,20 +163,32 @@ def parse_args(argv):
     return args
 
 
-def main(argv=None):
-    args = parse_args(argv)
-    if args.command == "dates":
-        folder = Path(args.paths[0]).resolve()
-        makemkv_dir = folder / "makemkv"
-        iso = makemkv_dir / f"{folder.name}.iso"
-        if not iso.exists():
-            raise SystemExit(f"No ISO at {iso}.")
-        if not stamp_mkvs(makemkv_dir, iso):
-            raise SystemExit(1)
-        return
-    if args.paths:
-        make_menus(*args.paths)
-        return
+def date_folder(folder: Path) -> None:
+    folder = folder.resolve()
+    makemkv_dir = folder / "makemkv"
+    iso = makemkv_dir / f"{folder.name}.iso"
+    if not iso.exists():
+        raise SystemExit(f"No ISO at {iso}.")
+    if not stamp_mkvs(makemkv_dir, iso):
+        raise SystemExit(1)
+
+
+def make_dated_mkvs(disc: Disc) -> None:
+    make_mkvs(disc)
+    if disc.iso.exists():
+        stamp_mkvs(disc.makemkv_dir, disc.iso)
+    else:
+        print("Dates: NOT SET, they are read from the ISO. Run 'iso', then 'mkv'.")
+
+
+def make_disc_menus(disc: Disc) -> None:
+    if not disc.iso.exists():
+        raise SystemExit("No ISO yet. Run 'iso' first.")
+    make_menus(disc.iso, disc.menu_dir)
+
+
+def archive(args: argparse.Namespace) -> None:
+    """Run the commands that work on the loaded disc."""
     if args.command == "all":  # fail now, not after minutes of copying
         makemkv.find_exe()
         find_ffmpeg()
@@ -174,15 +197,19 @@ def main(argv=None):
     if args.command in ("iso", "all"):
         make_iso(disc)
     if args.command in ("mkv", "all"):
-        make_mkvs(disc)
-        if disc.iso.exists():
-            stamp_mkvs(disc.makemkv_dir, disc.iso)
-        else:
-            print("Dates: NOT SET, they are read from the ISO. Run 'iso', then 'mkv'.")
+        make_dated_mkvs(disc)
     if args.command in ("menus", "all"):
-        if not disc.iso.exists():
-            raise SystemExit("No ISO yet. Run 'iso' first.")
-        make_menus(disc.iso, disc.menu_dir)
+        make_disc_menus(disc)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.command == "dates":
+        date_folder(args.paths[0])
+    elif args.paths:
+        make_menus(*args.paths)
+    else:
+        archive(args)
 
 
 if __name__ == "__main__":
