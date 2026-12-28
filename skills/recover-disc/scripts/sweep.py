@@ -3,7 +3,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from disc_drive import DiscDrive, DiscGone
+from disc_drive import CommandRefused, DiscDrive, DiscGone
 from disc_image import DiscImage
 from sector_map import (BAD, GOOD, SLOW, STATE_AFTER_FAILURE, TROUBLE, UNTRIED,
                         begin_retry_round, block_end, fill, longest_run,
@@ -62,11 +62,15 @@ def read_block(run: Run, start: int, stop: int) -> tuple[int, float]:
     began = run.clock()
     try:
         data = run.drive.read(start, stop - start)
+    except CommandRefused:
+        fill(states, start, stop, before)
+        raise
     except OSError:
+        seconds = run.clock() - began
         if not run.drive.ready():
             fill(states, start, stop, before)
             raise DiscGone("The disc was removed or the drive disconnected.")
-        return failed, run.clock() - began
+        return failed, seconds
     seconds = run.clock() - began
     state = SLOW if seconds > SLOW_SECONDS else GOOD
     run.image.write(start, data)

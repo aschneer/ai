@@ -21,7 +21,11 @@ class Commands(unittest.TestCase):
 
     def run_command(self, drive: FakeDrive, *argv: str) -> str:
         shown = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
-        with (mock.patch.object(recover, "DiscDrive", return_value=drive),
+        def open_drive(_letter: str, timeout: int = 5) -> FakeDrive:
+            drive.timeout = timeout
+            return drive
+
+        with (mock.patch.object(recover, "DiscDrive", open_drive),
               contextlib.redirect_stdout(shown)):
             recover.main(argv)
         shown.seek(0)
@@ -60,6 +64,34 @@ class Commands(unittest.TestCase):
     def test_probe_reports_a_bad_sector(self) -> None:
         drive = FakeDrive(320, bad=[70])
         self.assertIn("sector 70: FAILED", self.run_command(drive, "probe", "F:", "70"))
+
+    def test_timeout_is_5_seconds_unless_given(self) -> None:
+        for options, expected in (([], 5), (["--timeout", "2"], 2)):
+            for command in ("run", "fast", "retry"):
+                with self.subTest(command=command, options=options):
+                    drive = FakeDrive(320)
+                    self.run_command(drive, command, "F:", str(self.image), *options)
+                    self.assertEqual(drive.timeout, expected)
+
+    def test_timeouts_windows_cannot_use_are_rejected(self) -> None:
+        for text in ("0", "-1", "0.5"):
+            with (self.subTest(text), contextlib.redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit)):
+                recover.parse_args(["fast", "F:", "x.iso", "--timeout", text])
+
+    def test_suggested_timeout_is_twice_the_typical_time_rounded_up(self) -> None:
+        for times, expected in (([0.01], 1), ([0.6, 0.5, 4.9], 2), ([1.2], 3)):
+            with self.subTest(times):
+                self.assertEqual(recover.suggest_timeout(times), expected)
+
+    def test_pace_ignores_bad_spots_and_stays_on_the_disc(self) -> None:
+        drive = FakeDrive(6400, bad=range(32))
+        self.assertIn("9 of 10 test reads", self.run_command(drive, "pace", "F:"))
+        self.assertEqual((min(drive.reads), max(drive.reads)), (0, 6400 - 32))
+
+    def test_pace_stops_when_nothing_reads(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "None of 10"):
+            self.run_command(FakeDrive(320, bad=range(320)), "pace", "F:")
 
     def test_info_shows_the_size(self) -> None:
         drive = mock.Mock(letter="F", sectors=1000)

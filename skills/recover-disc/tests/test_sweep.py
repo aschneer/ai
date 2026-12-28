@@ -1,9 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fakes import FakeDrive
-from disc_drive import DiscGone
+from disc_drive import CommandRefused, DiscGone
 from disc_image import DiscImage, open_image
 from sector_map import BAD, FILLER, GOOD, RETRIED, SECTOR, SLOW, UNTRIED, summarize
 from sweep import FAST_BLOCK, Run, fast_pass, retry_pass
@@ -87,7 +88,24 @@ class FastPass(SweepCase):
         self.assertEqual(bytes(image.states[:]), bytes([UNTRIED]) * 320)
 
 
+    def test_a_refused_command_is_not_recorded_as_damage(self) -> None:
+        drive, image = FakeDrive(320), self.image(320)
+        drive.read = mock.Mock(side_effect=CommandRefused)
+        with self.assertRaises(CommandRefused):
+            self.fast(drive, image)
+        self.assertEqual(bytes(image.states[:]), bytes([UNTRIED]) * 320)
+
+
 class RetryPass(SweepCase):
+    def test_a_longer_timeout_reads_what_a_short_one_cut_off(self) -> None:
+        drive, image = FakeDrive(320, slow=[70]), self.image(320)
+        drive.timeout = 1
+        self.fast(drive, image)
+        self.assertEqual(image.states[70], BAD)
+        drive.timeout = 30
+        self.retry(drive, image)
+        self.assertEqual(summarize(image.states).read, 320)
+
     def test_recovers_good_sectors_beside_a_bad_one(self) -> None:
         drive, image = FakeDrive(320, bad=[70]), self.image(320)
         self.fast(drive, image)

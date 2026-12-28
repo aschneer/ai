@@ -17,7 +17,10 @@ class FakeClock:
 
 
 class FakeDrive:
-    """Sector n holds the number n. Failing reads take 160 s, like a real drive."""
+    """Sector n holds the number n. Bad reads take 160 s, like a real drive.
+
+    A timeout cuts off any read that would take longer.
+    """
 
     def __init__(
         self, sectors: int, bad: Iterable[int] = (), slow: Iterable[int] = ()
@@ -25,11 +28,15 @@ class FakeDrive:
         self.sectors, self.bad, self.slow = sectors, set(bad), set(slow)
         self.clock = FakeClock()
         self.present = True
+        self.timeout = 1000
         self.reads = []
 
     @staticmethod
     def content(sector: int) -> bytes:
         return sector.to_bytes(8, "big") * (SECTOR // 8)
+
+    def spin_up(self) -> None:
+        pass
 
     def ready(self) -> bool:
         return self.present
@@ -39,8 +46,9 @@ class FakeDrive:
         wanted = range(sector, sector + count)
         if not self.present:
             raise OSError("no disc")
-        if self.bad.intersection(wanted):
-            self.clock.now += 160
+        is_bad = bool(self.bad.intersection(wanted))
+        seconds = 160 if is_bad else 20 if self.slow.intersection(wanted) else 0.01
+        self.clock.now += min(seconds, self.timeout)
+        if is_bad or seconds > self.timeout:
             raise OSError("unreadable")
-        self.clock.now += 20 if self.slow.intersection(wanted) else 0.01
         return b"".join(map(self.content, wanted))

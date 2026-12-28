@@ -7,12 +7,15 @@ Reading (each run stops at --minutes and continues where the last one left off):
 
 Looking:
   info     is there a disc, and how big is it?
+  pace     time good reads and suggest a timeout for the fast pass
   probe    time a single read
   status   progress of an image, no disc needed
   check    which files in an image have gaps, no disc needed
 """
 import argparse
+import math
 import os
+import statistics
 import sys
 import threading
 import time
@@ -21,15 +24,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for python -I
 
-from disc_drive import DiscDrive, DiscGone
+from disc_drive import DEFAULT_TIMEOUT, CommandRefused, DiscDrive, DiscGone
 from disc_image import (DiscImage, ImageError, confirm_same_disc, load_states,
                         open_image)
 from files import mounted, scan
 from sector_map import SECTOR, States, summarize
-from sweep import DVD_BLOCK, Run, fast_pass, retry_pass
+from sweep import DVD_BLOCK, FAST_BLOCK, Run, fast_pass, retry_pass
 
-STUCK = 3  # exit code when a read outlasted the time limit
+STUCK = 3  # exit code when the drive outlasted every limit
 GRACE_SECONDS = 30
+PACE_READS = 10
 
 
 def describe(states: States | bytes) -> str:
@@ -40,9 +44,9 @@ def describe(states: States | bytes) -> str:
 
 
 def quit_when_stuck(seconds: float, image_path: str | None = None) -> None:
-    """A read stuck in the drive cannot be cancelled, only abandoned by exiting."""
+    """The last resort, for a drive that hangs in spite of the read timeout."""
     def leave() -> None:
-        print("Time is up and the drive is still stuck on a read. Stopping.",
+        print("Time is up and the drive is still stuck. Stopping.",
               flush=True)
         try:
             if image_path:
@@ -71,9 +75,10 @@ def run_passes(run: Run, command: str, retry_block: int) -> bool:
 def read_disc(args: argparse.Namespace) -> None:
     seconds = args.minutes * 60
     deadline = time.monotonic() + seconds
-    quit_when_stuck(seconds + GRACE_SECONDS, args.image)
+    quit_when_stuck(seconds + args.timeout + GRACE_SECONDS, args.image)
     print(f"Opening {args.drive}")
-    drive = DiscDrive(args.drive)
+    drive = DiscDrive(args.drive, args.timeout)
+    drive.spin_up()
     with open_image(args.image, drive.sectors) as image:
         confirm_same_disc(image, drive)
         print(f"Start: {describe(image.states)}")
@@ -96,9 +101,44 @@ def show_info(args: argparse.Namespace) -> None:
     print(f"{drive.letter}: {drive.sectors} sectors, {megabytes:,.0f} MB")
 
 
+def time_reads(drive: DiscDrive) -> list[float]:
+    """Seconds taken by each good read, jumping about as the fast pass may."""
+    last = max(0, drive.sectors - FAST_BLOCK)
+    count = min(FAST_BLOCK, drive.sectors)
+    times = []
+    for i in range(PACE_READS):
+        # Alternate between the two halves, so that every read needs a long jump.
+        place = i // 2 + (PACE_READS // 2 if i % 2 else 0)
+        began = time.monotonic()
+        try:
+            drive.read(last * place // (PACE_READS - 1), count)
+        except OSError:
+            continue
+        times.append(time.monotonic() - began)
+    return times
+
+
+def suggest_timeout(times: Sequence[float]) -> int:
+    """Twice the typical time, in the whole seconds that Windows accepts."""
+    return max(1, math.ceil(2 * statistics.median(times)))
+
+
+def show_pace(args: argparse.Namespace) -> None:
+    drive = DiscDrive(args.drive, args.timeout)
+    quit_when_stuck(PACE_READS * args.timeout + GRACE_SECONDS)
+    drive.spin_up()
+    times = time_reads(drive)
+    if not times:
+        raise OSError(f"None of {PACE_READS} test reads finished in {args.timeout}s.")
+    print(f"{len(times)} of {PACE_READS} test reads were good: "
+          f"typically {statistics.median(times):.2f}s, slowest {max(times):.2f}s")
+    print(f"Suggested fast pass: --timeout {suggest_timeout(times)}")
+
+
 def probe(args: argparse.Namespace) -> None:
-    quit_when_stuck(args.minutes * 60)
-    drive = DiscDrive(args.drive)
+    quit_when_stuck(args.timeout + 2 * GRACE_SECONDS)
+    drive = DiscDrive(args.drive, args.timeout)
+    drive.spin_up()
     began = time.monotonic()
     try:
         drive.read(args.sector, args.count)
@@ -122,6 +162,19 @@ def check(args: argparse.Namespace) -> None:
     print(f"{len(results) - len(damaged)} of {len(results)} files complete.")
 
 
+def whole_seconds(text: str) -> int:
+    seconds = int(text)
+    if seconds < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return seconds
+
+
+def add_timeout(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--timeout", type=whole_seconds, default=DEFAULT_TIMEOUT,
+                        help="whole seconds before a read is cut off "
+                             "(default: %(default)s)")
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -141,11 +194,13 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         sub.add_argument("--minutes", type=float, default=5)
         sub.add_argument("--block", type=int, default=DVD_BLOCK,
                          help="sectors per retry: 16 for a DVD, 1 for a CD")
+        add_timeout(sub)
     command("info", show_info, "drive")
+    add_timeout(command("pace", show_pace, "drive"))
     sub = command("probe", probe, "drive")
     sub.add_argument("sector", type=int)
     sub.add_argument("count", type=int, nargs="?", default=1)
-    sub.add_argument("--minutes", type=float, default=5)
+    add_timeout(sub)
     command("status", show_status, "image")
     command("check", check, "image")
     return parser.parse_args(argv)
@@ -156,7 +211,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     try:
         args.action(args)
-    except (DiscGone, ImageError, OSError) as error:
+    except (CommandRefused, DiscGone, ImageError, OSError) as error:
         raise SystemExit(f"STOPPED: {error}")
 
 
