@@ -9,8 +9,8 @@ description: Use when a home-video DVD is loaded or mentioned and should be copi
 cannot find MakeMKV or a loaded disc there. On a system other than Windows, say so before
 running anything.
 
-Each disc gets its own folder in the root (the folder holding this `.claude`),
-named exactly as the disc is:
+Each disc gets its own folder in the root, named exactly as the disc is. The root is the
+folder the user gives, passed as `--root`, or else the folder Claude was opened in:
 
 ```
 <root>/<disc name>/makemkv/
@@ -27,10 +27,11 @@ and any script change, so that sorting by name gives the right order.
 ## Commands
 
 ```
-python -I scripts/dvd.py <command>
+python -I "<this skill's folder>/scripts/dvd.py" <command> --root "<root>"
 ```
 
-Run from this skill's folder, or give the script's full path.
+Give full paths for the script and the root, so it works from any folder. `--root` is required,
+except for the commands below that take paths.
 
 | Command | Does |
 |---|---|

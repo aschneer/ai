@@ -9,7 +9,7 @@ Usage: python -I dvd.py <command> [options]
   dates FOLDER          date and name a disc folder's MKVs from its ISO, no disc needed
   all                   iso, then mkv, then menus
 
-Options: --root FOLDER, --drive N, --name NAME
+Options: --root FOLDER (required unless paths are given), --drive N, --name NAME
 
 Layout:  <root>/<disc name>/makemkv/<disc name>.iso and *.mkv
          <root>/<disc name>/makemkv/dvd_menus/*.png
@@ -139,13 +139,16 @@ def parse_args(argv):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["info", "iso", "mkv", "menus", "dates", "all"])
     parser.add_argument("paths", nargs="*", help="menus: SOURCE OUT; dates: FOLDER")
-    parser.add_argument("--root", type=Path, default=HERE.parents[3])
+    parser.add_argument("--root", type=Path,
+                        help="where disc folders go; required unless paths are given")
     parser.add_argument("--drive", type=int)
     parser.add_argument("--name", help="only for a disc with no usable name")
     args = parser.parse_args(argv)
     wanted = {"menus": (0, 2), "dates": (1,)}.get(args.command, (0,))
     if len(args.paths) not in wanted:
         parser.error("'menus' takes SOURCE OUT or nothing, 'dates' takes FOLDER")
+    if not args.paths and args.root is None:
+        parser.error("--root is required")
     return args
 
 
