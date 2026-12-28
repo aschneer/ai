@@ -67,8 +67,11 @@ def backup_iso(drive: int, target: Path) -> bool:
     return code == 0 and target.is_file() and was_confirmed
 
 
-def extract_titles(drive: int, folder: Path) -> bool:
-    """Save every title of the disc as MKV. Return True if MakeMKV reported no error."""
+def extract_titles(source: str, folder: Path) -> bool:
+    """Save every title as MKV. Return True if MakeMKV reported no error.
+
+    The source is "iso:PATH" or "disc:DRIVE".
+    """
     # Minimum length 0: the default of 120 seconds silently drops short clips.
-    code, _ = run("--minlength=0", "mkv", f"disc:{drive}", "all", str(folder))
+    code, _ = run("--minlength=0", "mkv", source, "all", str(folder))
     return code == 0

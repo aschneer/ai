@@ -73,12 +73,12 @@ class Commands(unittest.TestCase):
 
     def test_short_clips_are_never_dropped(self) -> None:
         with mock.patch.object(makemkv, "run", return_value=(0, [])) as run:
-            self.assertTrue(makemkv.extract_titles(1, Path("out")))
+            self.assertTrue(makemkv.extract_titles("disc:1", Path("out")))
         run.assert_called_once_with("--minlength=0", "mkv", "disc:1", "all", "out")
 
     def test_extraction_reports_failure(self) -> None:
         with mock.patch.object(makemkv, "run", return_value=(1, [])):
-            self.assertFalse(makemkv.extract_titles(1, Path("out")))
+            self.assertFalse(makemkv.extract_titles("disc:1", Path("out")))
 
 
 if __name__ == "__main__":

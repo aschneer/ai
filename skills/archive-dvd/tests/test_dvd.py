@@ -25,10 +25,12 @@ class ParseArgs(unittest.TestCase):
     def test_commands_given_paths_need_no_root(self) -> None:
         menus = dvd.parse_args(["menus", "a", "b"])
         self.assertEqual(menus.paths, [Path("a"), Path("b")])
-        self.assertEqual(dvd.parse_args(["dates", "a"]).paths, [Path("a")])
+        for command in ("dates", "mkv"):
+            self.assertEqual(dvd.parse_args([command, "a"]).paths, [Path("a")])
 
     def test_wrong_number_of_paths_is_rejected(self) -> None:
-        for argv in (["menus", "a"], ["dates"], ["iso", "a", "--root", "r"]):
+        for argv in (["menus", "a"], ["dates"], ["mkv", "a", "b"],
+                     ["iso", "a", "--root", "r"]):
             self.assert_rejected(*argv)
 
 
@@ -62,7 +64,7 @@ class StepCase(unittest.TestCase):
         self.iso = self.folder / "TRIP.iso"
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.disc = dvd.Disc(0, "E:", "TRIP", self.root / "TRIP")
-        self.patch(dvd, "title_count", return_value=2)
+        self.title_count = self.patch(dvd, "title_count", return_value=2)
 
     def patch(self, owner: object, name: str, **behaviour) -> mock.Mock:
         return self.enterContext(mock.patch.object(owner, name, **behaviour))
@@ -105,7 +107,7 @@ class MakeIso(StepCase):
 
 class MakeMkvs(StepCase):
     def extract(self, count: int, ok: bool = True) -> mock.Mock:
-        def extract_titles(_drive: int, folder: Path) -> bool:
+        def extract_titles(_source: str, folder: Path) -> bool:
             for index in range(count):
                 (folder / f"T_t{index:02}.mkv").touch()
             return ok
@@ -116,6 +118,19 @@ class MakeMkvs(StepCase):
         self.extract(2)
         dvd.make_mkvs(self.disc)
         self.assertEqual(self.names(), ["T_t00.mkv", "T_t01.mkv"])
+
+    def test_the_iso_is_used_when_there_is_one(self) -> None:
+        self.add("TRIP.iso")
+        extract = self.extract(2)
+        dvd.make_mkvs(self.disc)
+        self.assertEqual(extract.call_args.args[0], f"iso:{self.iso}")
+        self.title_count.assert_called_once_with(self.iso)
+
+    def test_the_disc_is_used_when_there_is_no_iso(self) -> None:
+        extract = self.extract(2)
+        dvd.make_mkvs(self.disc)
+        self.assertEqual(extract.call_args.args[0], "disc:0")
+        self.title_count.assert_called_once_with(self.disc.source)
 
     def test_missing_titles_or_an_error_stay_in_the_partial_folder(self) -> None:
         for count, ok in ((1, True), (2, False)):
@@ -216,6 +231,16 @@ class Main(StepCase):
         with self.assertRaisesRegex(SystemExit, "DIFFERENT disc"):
             self.run_command("all")
         self.assertEqual(self.steps.mock_calls, [])
+
+    def test_mkv_from_a_disc_folder_needs_no_disc(self) -> None:
+        self.add("TRIP.iso")
+        self.assertEqual(self.run_command("mkv", str(self.root / "TRIP")),
+                         ["make_mkvs", "stamp_mkvs"])
+        dvd.makemkv.loaded_discs.assert_not_called()
+
+    def test_mkv_from_a_disc_folder_needs_an_iso(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "No ISO at"):
+            self.run_command("mkv", str(self.root / "TRIP"))
 
     def test_dates_works_from_the_disc_folder(self) -> None:
         self.add("TRIP.iso")

@@ -4,7 +4,8 @@ Usage: python -I dvd.py <command> [options]
 
   info                  show the loaded disc and where it would be saved
   iso                   image the disc
-  mkv                   save every title from the disc (not from the ISO)
+  mkv [FOLDER]          save every title from the disc's ISO, or from the disc if it
+                        has none. With a disc folder, no disc is needed
   menus [SOURCE OUT]    save menu images, from the disc's ISO by default
   dates FOLDER          date and name a disc folder's MKVs from its ISO, no disc needed
   all                   iso, then mkv, then menus
@@ -35,7 +36,7 @@ COMMANDS = ["info", "iso", "mkv", "menus", "dates", "all"]
 
 @dataclass
 class Disc:
-    drive: int
+    drive: int | None  # None when working from a saved ISO alone
     device: str
     name: str
     folder: Path
@@ -51,6 +52,11 @@ class Disc:
     @property
     def iso(self) -> Path:
         return self.makemkv_dir / f"{self.name}.iso"
+
+    @property
+    def video(self) -> Path:
+        """Where to read the video: the ISO if there is one, as discs can fail."""
+        return self.iso if self.iso.exists() else self.source
 
     @property
     def menu_dir(self) -> Path:
@@ -105,9 +111,10 @@ def make_iso(disc: Disc) -> None:
 
 
 def extract_mkvs(disc: Disc, titles: int) -> None:
-    print(f"MKV: extracting {titles} titles from the disc...", flush=True)
+    source = f"iso:{disc.iso}" if disc.iso.exists() else f"disc:{disc.drive}"
+    print(f"MKV: extracting {titles} titles from {source}...", flush=True)
     partial = fresh_folder(disc.makemkv_dir / "partial")
-    succeeded = makemkv.extract_titles(disc.drive, partial)
+    succeeded = makemkv.extract_titles(source, partial)
     made = list(partial.iterdir())
     if not succeeded or len(made) < titles:
         raise SystemExit(f"MKV extraction INCOMPLETE: {len(made)} of {titles}, "
@@ -118,7 +125,7 @@ def extract_mkvs(disc: Disc, titles: int) -> None:
 
 
 def make_mkvs(disc: Disc) -> None:
-    titles = title_count(disc.source)
+    titles = title_count(disc.video)
     if any(disc.makemkv_dir.glob("*.mkv")):
         print("MKV: files already there, not extracting again.")
     else:
@@ -149,27 +156,32 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=COMMANDS)
     parser.add_argument("paths", nargs="*", type=Path,
-                        help="menus: SOURCE OUT; dates: FOLDER")
+                        help="menus: SOURCE OUT; dates and mkv: FOLDER")
     parser.add_argument("--root", type=Path,
                         help="where disc folders go; required unless paths are given")
     parser.add_argument("--drive", type=int)
     parser.add_argument("--name", help="only for a disc with no usable name")
     args = parser.parse_args(argv)
-    wanted = {"menus": (0, 2), "dates": (1,)}.get(args.command, (0,))
+    wanted = {"menus": (0, 2), "mkv": (0, 1), "dates": (1,)}.get(args.command, (0,))
     if len(args.paths) not in wanted:
-        parser.error("'menus' takes SOURCE OUT or nothing, 'dates' takes FOLDER")
+        parser.error("'menus' takes SOURCE OUT or nothing, 'mkv' takes FOLDER or "
+                     "nothing, 'dates' takes FOLDER")
     if not args.paths and args.root is None:
         parser.error("--root is required")
     return args
 
 
-def date_folder(folder: Path) -> None:
+def saved_disc(folder: Path) -> Disc:
     folder = folder.resolve()
-    makemkv_dir = folder / "makemkv"
-    iso = makemkv_dir / f"{folder.name}.iso"
-    if not iso.exists():
-        raise SystemExit(f"No ISO at {iso}.")
-    if not stamp_mkvs(makemkv_dir, iso):
+    disc = Disc(None, "", folder.name, folder)
+    if not disc.iso.exists():
+        raise SystemExit(f"No ISO at {disc.iso}.")
+    return disc
+
+
+def date_folder(folder: Path) -> None:
+    disc = saved_disc(folder)
+    if not stamp_mkvs(disc.makemkv_dir, disc.iso):
         raise SystemExit(1)
 
 
@@ -206,6 +218,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     if args.command == "dates":
         date_folder(args.paths[0])
+    elif args.command == "mkv" and args.paths:
+        make_dated_mkvs(saved_disc(args.paths[0]))
     elif args.paths:
         make_menus(*args.paths)
     else:

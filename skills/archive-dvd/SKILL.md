@@ -42,16 +42,18 @@ read is good, archive it. If not, use `recover-disc` instead.
 | `all` | ISO, MKVs and menu images: the usual request |
 | `info` | Shows the loaded disc and its folder |
 | `iso` | Image only |
-| `mkv` | Titles only |
+| `mkv` | Titles only, from this disc's ISO if there is one |
+| `mkv <DISC FOLDER>` | Titles from the ISO in a disc folder, no disc needed |
 | `menus` | Menu images from this disc's ISO |
 | `dates <DISC FOLDER>` | Recording dates and names onto existing MKVs, from the ISO, no disc needed |
 | `menus <SOURCE> <OUT>` | Menu images from any ISO or `VIDEO_TS` folder, no disc needed |
 
-`all`, `iso` and `mkv` take several minutes, so run them in the background and leave the
-disc in the drive. Rerunning skips finished steps.
+`all`, `iso` and `mkv` take several minutes, so run them in the background. The disc can come
+out once the log shows `MKV: extracting ... from iso:`. Rerunning skips finished steps.
 
-**MKVs are always extracted from the disc, never from the ISO:** the disc is the original
-source. If the disc cannot be read, report that and ask before using the ISO instead.
+**MKVs are extracted from the ISO.** A complete ISO holds the same data as the disc, and
+reading the disc a second time is slower and can fail. `mkv` reads the disc only when there is
+no ISO: use that only if an ISO cannot be made, even with `recover-disc`.
 
 Never raise `--minlength` above 0: MakeMKV's default of 120 seconds silently drops short clips.
 
@@ -71,6 +73,7 @@ Open every menu image.
 | Black or half-faded image | Animated menu: take a later frame |
 | FAILED, INCOMPLETE, MISSING | Report it. Unfinished files are in a `partial` folder |
 | INCOMPLETE, but MakeMKV said a title "is equal to" another "and was skipped" | If the skipped titles account for the whole difference, nothing is missing: the disc lists the same video twice. Move the MKVs out of `partial`. Date and name them with `recorded_dates` (`disc.py`), `set_mkv_date` and `clip_name` (`dates.py`). Then run `menus` |
+| ISO creation FAILED with a read error | Use the `recover-disc` skill. Move the recovered ISO to `makemkv/<disc name>.iso`, then run `mkv <DISC FOLDER>` and `menus <ISO> <DISC FOLDER>/makemkv/dvd_menus`. If gaps remain, report them |
 | No disc found, `Incorrect function`, or a disc with no files | It may be recorded but never finalized: use the `recover-disc` skill, "Discs that look empty" |
 | Different disc with the same name | Ask what to call it, then use `--name` |
 
