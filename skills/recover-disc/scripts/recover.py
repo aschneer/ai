@@ -16,33 +16,37 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for python -I
 
 from disc_drive import DiscDrive, DiscGone
-from disc_image import ImageError, confirm_same_disc, load_states, open_image
+from disc_image import (DiscImage, ImageError, confirm_same_disc, load_states,
+                        open_image)
 from files import mounted, scan
-from sector_map import SECTOR, summarize
-from sweep import DVD_BLOCK, fast_pass, retry_pass
+from sector_map import SECTOR, States, summarize
+from sweep import DVD_BLOCK, Run, fast_pass, retry_pass
 
 STUCK = 3  # exit code when a read outlasted the time limit
 GRACE_SECONDS = 30
 
 
-def describe(states):
-    s = summarize(states)
-    megabytes = s.read * SECTOR / 1e6
-    return (f"{s.read / s.total:.2%} read ({megabytes:,.0f} MB) | "
-            f"{s.failed:,} sectors failed | {s.untried / s.total:.2%} untried")
+def describe(states: States | bytes) -> str:
+    total, read, failed, untried = summarize(states)
+    megabytes = read * SECTOR / 1e6
+    return (f"{read / total:.2%} read ({megabytes:,.0f} MB) | "
+            f"{failed:,} sectors failed | {untried / total:.2%} untried")
 
 
-def quit_when_stuck(seconds, image_path):
+def quit_when_stuck(seconds: float, image_path: str | None = None) -> None:
     """A read stuck in the drive cannot be cancelled, only abandoned by exiting."""
-    def leave():
-        print("Time is up and the drive is still stuck on a read. Stopping.")
+    def leave() -> None:
+        print("Time is up and the drive is still stuck on a read. Stopping.",
+              flush=True)
         try:
-            print(describe(load_states(image_path)), flush=True)
+            if image_path:
+                print(describe(load_states(image_path)), flush=True)
         finally:
             os._exit(STUCK)
     timer = threading.Timer(seconds, leave)
@@ -50,12 +54,21 @@ def quit_when_stuck(seconds, image_path):
     timer.start()
 
 
-def report_progress(image, stopped, every=30):
+def report_progress(
+    image: DiscImage, stopped: threading.Event, every: float = 30
+) -> None:
     while not stopped.wait(every):
         print(describe(image.states), flush=True)
 
 
-def read_disc(args):
+def run_passes(run: Run, command: str, retry_block: int) -> bool:
+    """Do the passes the command asks for. Return False if time ran out."""
+    if command in ("fast", "run") and not fast_pass(run):
+        return False
+    return command == "fast" or retry_pass(run, retry_block)
+
+
+def read_disc(args: argparse.Namespace) -> None:
     seconds = args.minutes * 60
     deadline = time.monotonic() + seconds
     quit_when_stuck(seconds + GRACE_SECONDS, args.image)
@@ -68,11 +81,8 @@ def read_disc(args):
         reporter = threading.Thread(target=report_progress, args=(image, stopped))
         reporter.start()
         try:
-            finished = True
-            if args.command in ("fast", "run"):
-                finished = fast_pass(drive, image, deadline)
-            if finished and args.command in ("retry", "run"):
-                finished = retry_pass(drive, image, deadline, args.block)
+            run = Run(drive, image, deadline)
+            finished = run_passes(run, args.command, args.block)
             print("Pass finished." if finished else "Time limit reached.")
         finally:
             stopped.set()
@@ -80,28 +90,30 @@ def read_disc(args):
             print(f"End:   {describe(image.states)}")
 
 
-def show_info(args):
+def show_info(args: argparse.Namespace) -> None:
     drive = DiscDrive(args.drive)
-    print(f"{drive.letter}: {drive.sectors} sectors, {drive.sectors * SECTOR / 1e6:,.0f} MB")
+    megabytes = drive.sectors * SECTOR / 1e6
+    print(f"{drive.letter}: {drive.sectors} sectors, {megabytes:,.0f} MB")
 
 
-def probe(args):
-    quit_when_stuck(args.minutes * 60, None)
+def probe(args: argparse.Namespace) -> None:
+    quit_when_stuck(args.minutes * 60)
     drive = DiscDrive(args.drive)
     began = time.monotonic()
     try:
         drive.read(args.sector, args.count)
-        result = "read"
+        outcome = "read"
     except OSError as error:
-        result = f"FAILED ({error})"
-    print(f"sector {args.sector}: {result} in {time.monotonic() - began:.1f}s")
+        outcome = f"FAILED ({error})"
+    seconds = time.monotonic() - began
+    print(f"sector {args.sector}: {outcome} in {seconds:.1f}s")
 
 
-def show_status(args):
+def show_status(args: argparse.Namespace) -> None:
     print(describe(load_states(args.image)))
 
 
-def check(args):
+def check(args: argparse.Namespace) -> None:
     with mounted(args.image) as root:
         results = scan(root)
         damaged = [(path, missing) for path, missing in results if missing]
@@ -110,12 +122,14 @@ def check(args):
     print(f"{len(results) - len(damaged)} of {len(results)} files complete.")
 
 
-def parse_args(argv):
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    def command(name, action, *positionals):
+    def command(
+        name: str, action: Callable[[argparse.Namespace], None], *positionals: str
+    ) -> argparse.ArgumentParser:
         sub = commands.add_parser(name)
         sub.set_defaults(action=action)
         for positional in positionals:
@@ -137,7 +151,7 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> None:
     sys.stdout.reconfigure(line_buffering=True)  # so a background log is up to date
     args = parse_args(argv)
     try:
