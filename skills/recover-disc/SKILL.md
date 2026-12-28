@@ -50,13 +50,14 @@ not recognise the disc at all. Any drive can continue the same image.
 a retry round. For example, 1,600 failed sectors take about 8 minutes at 5 seconds, 17 at 10
 and 50 at 30.
 
-*Example, one damaged DVD on two USB drives:* an Optiarc drive took about 160 seconds to
-give up on each bad spot, then read the same spots instantly in a later run. A Sony drive
-that worked with other discs never recognised this one.
+*Example, one damaged DVD on two USB drives:* on an Optiarc drive, ordinary Windows reads took
+about 160 seconds to fail at each bad spot, then read the same spots instantly in a later run.
+A Sony drive that worked with other discs never recognised this one.
 
 *Example, timeouts:* on another DVD, good reads after a long jump took 0.5 to 0.7 seconds. Bad
 spots that had held the drive for 163 seconds were cut off at 5, and the next good read was
-normal.
+normal. With a 25-second timeout, the drive gave up by itself after 7: the 163 seconds were
+probably Windows trying again and again. There, no timeout above 10 could help.
 
 ## Commands
 
@@ -116,6 +117,9 @@ Give full paths for both the script and the ISO, so it works from any folder.
 - **Finish a round before raising the timeout**, so every failed sector gets its turn at the
   cheap one. If a round is cut short, sectors already tried in it wait for the next round.
 - Stop climbing as soon as `check` shows no gaps that matter.
+- **If failures end well before the timeout, the drive has given up by itself.** The log shows
+  the seconds each one took. More time cannot help, so skip the longer steps: clean the disc or
+  change drives instead.
 - Continuing an earlier recovery: use `status`. If anything is untried, start at step 1. If
   not, and the last timeout is unknown, start at step 3.
 - After cleaning the disc or changing drives, start again at step 3, since failed spots may now
