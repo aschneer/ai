@@ -8,6 +8,7 @@ from unittest import mock
 
 from fakes import FakeDrive
 import recover
+from disc_drive import Track
 from disc_image import load_states
 from sector_map import SECTOR, summarize
 
@@ -97,6 +98,50 @@ class Commands(unittest.TestCase):
         drive = mock.Mock(letter="F", sectors=1000)
         self.assertEqual(self.run_command(drive, "info", "F:"),
                          f"F: 1000 sectors, {1000 * SECTOR / 1e6:,.0f} MB\n")
+
+    def copy_tracks(self, drive: FakeDrive) -> str:
+        return self.run_command(drive, "tracks", "F:", str(Path(self.tmp.name) / "out"))
+
+    def track_file(self, number: int) -> Path:
+        return Path(self.tmp.name) / "out" / f"track_{number:02}.bin"
+
+    def test_tracks_only_lists_them_without_a_folder(self) -> None:
+        drive = FakeDrive(1)
+        drive.recorded = [Track(1, 0, 0), Track(2, 100, 40)]
+        shown = self.run_command(drive, "tracks", "F:")
+        self.assertIn("Disc: not finalized", shown)
+        self.assertIn("Track 2: 40 sectors recorded, from 100", shown)
+        self.assertEqual(drive.reads, [])
+
+    def test_tracks_copies_exactly_the_recorded_sectors(self) -> None:
+        drive = FakeDrive(1)
+        drive.recorded = [Track(1, 0, 0), Track(2, 100, 40)]
+        self.assertIn("track_02.bin: 0 sectors failed", self.copy_tracks(drive))
+        self.assertFalse(self.track_file(1).exists())
+        self.assertEqual(self.track_file(2).read_bytes(),
+                         b"".join(map(FakeDrive.content, range(100, 140))))
+
+    def test_tracks_leaves_zeros_where_reads_fail(self) -> None:
+        drive = FakeDrive(1, bad=[120])
+        drive.recorded = [Track(1, 100, 40)]
+        self.assertIn("track_01.bin: 16 sectors failed", self.copy_tracks(drive))
+        copied = self.track_file(1).read_bytes()
+        self.assertEqual(copied[16 * SECTOR:32 * SECTOR], bytes(16 * SECTOR))
+        self.assertEqual(copied[32 * SECTOR:33 * SECTOR], FakeDrive.content(132))
+
+    def test_tracks_stops_when_the_disc_is_gone(self) -> None:
+        drive = FakeDrive(1)
+        drive.recorded = [Track(1, 100, 40)]
+        drive.present = False
+        with self.assertRaisesRegex(SystemExit, "no longer in the drive"):
+            self.copy_tracks(drive)
+
+    def test_tracks_never_overwrites_an_earlier_copy(self) -> None:
+        drive = FakeDrive(1)
+        drive.recorded = [Track(1, 100, 40)]
+        self.copy_tracks(drive)
+        with self.assertRaisesRegex(SystemExit, "STOPPED"):
+            self.copy_tracks(drive)
 
     def test_problems_stop_with_a_message(self) -> None:
         with self.assertRaisesRegex(SystemExit, "STOPPED: No map"):

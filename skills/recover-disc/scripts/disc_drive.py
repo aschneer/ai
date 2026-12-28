@@ -8,6 +8,7 @@ import ctypes
 import mmap
 import os
 import time
+from typing import NamedTuple
 
 from sector_map import SECTOR
 
@@ -16,6 +17,9 @@ CHECK_MEDIA = 0x2D4800  # IOCTL_STORAGE_CHECK_VERIFY
 SEND_COMMAND = 0x4D014  # IOCTL_SCSI_PASS_THROUGH_DIRECT
 
 READ_10, START_STOP_UNIT = 0x28, 0x1B
+READ_DISC_INFO, READ_TRACK_INFO = 0x51, 0x52
+DISC_INFO_SIZE, TRACK_INFO_SIZE = 34, 36
+DISC_STATUSES = ("blank", "not finalized", "finalized", "rewritable")
 DATA_IN, DATA_NONE = 1, 2
 SENSE_SIZE = 32
 UNIT_ATTENTION = 6  # "something changed", such as the reset after a timeout
@@ -34,6 +38,12 @@ class DiscGone(Exception):
 
 class CommandRefused(Exception):
     """Windows would not pass the command on. This says nothing about the disc."""
+
+
+class Track(NamedTuple):
+    number: int
+    start: int
+    recorded: int  # sectors holding data, always at the front of the track
 
 
 class ScsiPassThrough(ctypes.Structure):
@@ -129,18 +139,41 @@ class DiscDrive:
             time.sleep(1)
         return False
 
-    def read(self, sector: int, count: int) -> bytes:
-        """Read sectors, or raise OSError if they are unreadable or take too long."""
-        size = count * SECTOR
+    def _receive(self, command: bytes, size: int) -> bytes:
+        """Send a command and return the drive's answer, of at most size bytes."""
         memory = mmap.mmap(-1, size)  # starts on a page, as some adapters require
         buffer = (ctypes.c_char * size).from_buffer(memory)
-        command = bytes([READ_10, 0, *sector.to_bytes(4, "big"), 0,
-                         *count.to_bytes(2, "big"), 0])
         request = self._send(command, self.timeout, buffer)
         if request.sense_key == UNIT_ATTENTION:  # reported once, instead of reading
             request = self._send(command, self.timeout, buffer)
         if request.header.scsi_status:
             raise OSError(f"unreadable, sense key {request.sense_key}")
-        if request.header.data_length != size:
+        return buffer.raw[:request.header.data_length]
+
+    def read(self, sector: int, count: int) -> bytes:
+        """Read sectors, or raise OSError if they are unreadable or take too long."""
+        size = count * SECTOR
+        data = self._receive(bytes([READ_10, 0, *sector.to_bytes(4, "big"), 0,
+                                    *count.to_bytes(2, "big"), 0]), size)
+        if len(data) != size:
             raise OSError("short read")
-        return buffer.raw
+        return data
+
+    def _disc_info(self) -> bytes:
+        return self._receive(bytes([READ_DISC_INFO, 0, 0, 0, 0, 0, 0,
+                                    0, DISC_INFO_SIZE, 0]), DISC_INFO_SIZE)
+
+    def disc_status(self) -> str:
+        return DISC_STATUSES[self._disc_info()[2] & 3]
+
+    def _track(self, number: int) -> Track:
+        info = self._receive(bytes([READ_TRACK_INFO, 1, *number.to_bytes(4, "big"), 0,
+                                    0, TRACK_INFO_SIZE, 0]), TRACK_INFO_SIZE)
+        start, free, size = (int.from_bytes(info[i:i + 4], "big") for i in (8, 16, 24))
+        return Track(number, start, size - free)
+
+    def tracks(self) -> list[Track]:
+        """Every track, even on a disc whose reported size leaves them out."""
+        info = self._disc_info()
+        last = info[11] << 8 | info[6]
+        return [self._track(number) for number in range(1, last + 1)]

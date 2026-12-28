@@ -5,9 +5,23 @@ from unittest import mock
 
 import fakes  # noqa: F401  (sets the import path)
 import disc_drive
-from disc_drive import (CHECK_MEDIA, GET_LENGTH, READ_10, SEND_COMMAND, TIMED_OUT,
-                        CommandRefused, DiscDrive, DiscGone, ScsiPassThrough)
+from disc_drive import (CHECK_MEDIA, GET_LENGTH, READ_10, READ_DISC_INFO,
+                        READ_TRACK_INFO, SEND_COMMAND, TIMED_OUT, CommandRefused,
+                        DiscDrive, DiscGone, ScsiPassThrough, Track)
 from sector_map import SECTOR
+
+
+def disc_info(status: int, last_track: int) -> bytes:
+    reply = bytearray(34)
+    reply[2], reply[6], reply[11] = status, last_track & 0xFF, last_track >> 8
+    return bytes(reply)
+
+
+def track_info(start: int, free: int, size: int) -> bytes:
+    reply = bytearray(36)
+    for offset, value in ((8, start), (16, free), (24, size)):
+        reply[offset:offset + 4] = value.to_bytes(4, "big")
+    return bytes(reply)
 
 
 class FakeWindows:
@@ -20,6 +34,7 @@ class FakeWindows:
         self.sense_keys = []  # problems to report, one per command
         self.missing = 0  # bytes left out of each read
         self.commands = []  # (command, timeout)
+        self.replies = {}  # what to answer to commands other than reads
 
     def control(self, *arguments) -> int:
         _handle, code, sent, _size, out, out_size, _returned, _overlapped = arguments
@@ -41,6 +56,9 @@ class FakeWindows:
         elif header.command[0] == READ_10:
             ctypes.memset(header.data, ord("d"), header.data_length)
             header.data_length -= self.missing
+        elif reply := self.replies.get(self.commands[-1][0][:6]):
+            ctypes.memmove(header.data, reply, len(reply))
+            header.data_length = len(reply)
         return 1
 
 
@@ -125,6 +143,27 @@ class Drive(unittest.TestCase):
         self.windows.missing = 10
         with self.assertRaisesRegex(OSError, "short read"):
             DiscDrive("F").read(5, 2)
+
+    def test_tells_whether_the_disc_was_finalized(self) -> None:
+        for code, expected in enumerate(("blank", "not finalized", "finalized")):
+            with self.subTest(expected):
+                self.windows.replies = {
+                    bytes([READ_DISC_INFO, 0, 0, 0, 0, 0]): disc_info(code | 4, 1)}
+                self.assertEqual(DiscDrive("F").disc_status(), expected)
+
+    def test_lists_tracks_with_only_their_recorded_sectors(self) -> None:
+        self.windows.replies = {
+            bytes([READ_DISC_INFO, 0, 0, 0, 0, 0]): disc_info(1, 3),
+            bytes([READ_TRACK_INFO, 1, 0, 0, 0, 1]): track_info(0, 12272, 12272),
+            bytes([READ_TRACK_INFO, 1, 0, 0, 0, 2]): track_info(12288, 0, 176),
+            bytes([READ_TRACK_INFO, 1, 0, 0, 0, 3]): track_info(12480, 900, 1000)}
+        self.assertEqual(DiscDrive("F").tracks(), [
+            Track(1, 0, 0), Track(2, 12288, 176), Track(3, 12480, 100)])
+
+    def test_counts_more_tracks_than_fit_in_a_byte(self) -> None:
+        self.windows.replies = {
+            bytes([READ_DISC_INFO, 0, 0, 0, 0, 0]): disc_info(1, 300)}
+        self.assertEqual(len(DiscDrive("F").tracks()), 300)
 
     def test_spinning_up_waits_longer_and_ignores_failure(self) -> None:
         self.windows.error = TIMED_OUT

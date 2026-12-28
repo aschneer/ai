@@ -1,6 +1,6 @@
 ---
 name: recover-disc
-description: Use when files on a data CD or DVD will not copy, copy at zero speed, or give read errors, or when a scratched, old or failing data disc needs to be imaged, including continuing an earlier recovery. Not for healthy video DVDs. Currently supported on Windows only.
+description: Use when files on a data CD or DVD will not copy, copy at zero speed, or give read errors, or when a scratched, old or failing data disc needs to be imaged, including continuing an earlier recovery. Also use when a recorded disc, including a home-video DVD, shows up as empty, blank or without files. Not for healthy video DVDs. Currently supported on Windows only.
 ---
 
 # Recover Disc
@@ -77,9 +77,10 @@ Give full paths for both the script and the ISO, so it works from any folder.
 | `check IMAGE` | Which files have gaps, and how much is missing. No disc needed |
 | `info DRIVE` | Whether there is a disc, and its size |
 | `probe DRIVE SECTOR [COUNT]` | Times one read |
+| `tracks DRIVE [FOLDER]` | Whether the disc was finalized, and its tracks. With a folder, copies each recorded track to `track_NN.bin` there |
 
 `run`, `fast` and `retry` take `--minutes N` (default 5), the length of the whole run. They,
-`probe` and `pace` take `--timeout N` (default 5), the whole seconds allowed for one read.
+`probe`, `pace` and `tracks` take `--timeout N` (default 5), the whole seconds allowed for one read.
 
 ## Steps
 
@@ -98,6 +99,7 @@ Give full paths for both the script and the ISO, so it works from any folder.
 | Nearly every read fails in the fast pass | The timeout is too short, or the drive is still busy after a cut-off. Stop, and use a longer timeout |
 | Two steps in a row gain nothing | Clean and reinsert the disc, then `retry` at 5 seconds. If that gains nothing, try any other drive with the *same image* |
 | Exit code 3 | The drive hung. It may need a few minutes, or an eject, before the next run |
+| `info` says 1 sector, or Windows shows no files | See "Discs that look empty" |
 | `No readable disc` or `Cannot open drive` | Ask the user to check the disc and drive |
 | `Windows refused a direct command` | Not damage, and nothing was marked failed. Another program may be using the drive |
 
@@ -127,6 +129,39 @@ Give full paths for both the script and the ISO, so it works from any folder.
 - Before step 5 or 6, estimate the time and tell the user.
 
 Long runs are the user's choice: ask before going over 5 minutes.
+
+## Discs that look empty
+
+A disc that seems blank may be **unfinalized**: recorded, but never closed by the recorder.
+The recorder leaves room at the start for the menu and file index, and fills it only when
+finalizing. Without the index, Windows and MakeMKV see no files, but the recordings further
+out are intact.
+
+Signs: no file system or label, a size of 1 sector, reads at sector 0 failing at once with
+sense key 5, MakeMKV saying `Failed to open disc`, or a burned area that starts away from
+the inner ring. None is proof, so run `tracks DRIVE` before calling a disc blank or bad.
+
+| `tracks` says | Meaning |
+|---|---|
+| `blank` | Nothing was recorded |
+| `not finalized`, with recorded sectors | The data is there: copy it |
+| `finalized` | A different problem: use the steps above |
+
+1. Run `tracks DRIVE FOLDER` in the background, with `<disc name>/recovery` as the folder. Ask
+   what to call the disc, as it has no name. Existing files are never overwritten.
+2. Report the failed sectors. They are left as zeros, and there is no retry pass: for
+   another try, clean the disc and copy to a new folder.
+3. On a video DVD, each recording is a small track starting `DVDVIDEO-VTS` (its index), then
+   a large one starting `00 00 01 BA` (the video). Turn each large one into an MKV in
+   `<disc name>/makemkv`, without re-encoding:
+   `ffmpeg -fflags +genpts -i track_03.bin -map 0:v -map 0:a -c copy title_01.mkv`
+4. Check each MKV's length and look at some frames. `non monotonically increasing dts`
+   warnings in a decode check are harmless.
+5. Keep the `.bin` files: they are the original data. There are no menus or recording dates
+   to extract, so ask the user for the date.
+
+*Example:* a camcorder DVD-R showed 1 sector. Its first 12,272 sectors were reserved and
+empty, and two recordings after them (617 MB) copied with no failures.
 
 ## Good to know
 

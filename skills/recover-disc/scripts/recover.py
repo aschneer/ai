@@ -11,6 +11,9 @@ Looking:
   probe    time a single read
   status   progress of an image, no disc needed
   check    which files in an image have gaps, no disc needed
+
+Discs that were never finalized, which look empty:
+  tracks   list the tracks, and copy the recorded ones if given a folder
 """
 import argparse
 import math
@@ -24,7 +27,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for python -I
 
-from disc_drive import DEFAULT_TIMEOUT, CommandRefused, DiscDrive, DiscGone
+from disc_drive import (DEFAULT_TIMEOUT, CommandRefused, DiscDrive, DiscGone,
+                        Track)
 from disc_image import (DiscImage, ImageError, confirm_same_disc, load_states,
                         open_image)
 from files import mounted, scan
@@ -149,6 +153,42 @@ def probe(args: argparse.Namespace) -> None:
     print(f"sector {args.sector}: {outcome} in {seconds:.1f}s")
 
 
+def copy_track(drive: DiscDrive, track: Track, path: Path) -> int:
+    """Copy the recorded sectors, zeros for unreadable ones. Return how many failed."""
+    failed = 0
+    end = track.start + track.recorded
+    with open(path, "xb") as file:
+        for sector in range(track.start, end, DVD_BLOCK):
+            count = min(DVD_BLOCK, end - sector)
+            try:
+                data = drive.read(sector, count)
+            except OSError as error:
+                if not drive.ready():
+                    raise DiscGone("The disc is no longer in the drive.")
+                print(f"sector {sector}: FAILED ({error})")
+                failed += count
+                data = bytes(count * SECTOR)
+            file.write(data)
+    return failed
+
+
+def handle_tracks(args: argparse.Namespace) -> None:
+    drive = DiscDrive(args.drive, args.timeout)
+    drive.spin_up()
+    tracks = drive.tracks()
+    print(f"Disc: {drive.disc_status()}")
+    for track in tracks:
+        print(f"Track {track.number}: {track.recorded} sectors recorded, "
+              f"from {track.start}")
+    if args.folder is None:
+        return
+    args.folder.mkdir(parents=True, exist_ok=True)
+    for track in tracks:
+        if track.recorded:
+            path = args.folder / f"track_{track.number:02}.bin"
+            print(f"{path.name}: {copy_track(drive, track, path)} sectors failed")
+
+
 def show_status(args: argparse.Namespace) -> None:
     print(describe(load_states(args.image)))
 
@@ -200,6 +240,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     sub = command("probe", probe, "drive")
     sub.add_argument("sector", type=int)
     sub.add_argument("count", type=int, nargs="?", default=1)
+    add_timeout(sub)
+    sub = command("tracks", handle_tracks, "drive")
+    sub.add_argument("folder", type=Path, nargs="?")
     add_timeout(sub)
     command("status", show_status, "image")
     command("check", check, "image")

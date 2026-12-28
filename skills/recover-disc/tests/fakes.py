@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
+from disc_drive import Track
 from sector_map import SECTOR
 
 
@@ -30,6 +31,7 @@ class FakeDrive:
         self.present = True
         self.timeout = 1000
         self.reads = []
+        self.recorded = []  # tracks to report
 
     @staticmethod
     def content(sector: int) -> bytes:
@@ -40,6 +42,12 @@ class FakeDrive:
 
     def ready(self) -> bool:
         return self.present
+
+    def disc_status(self) -> str:
+        return "not finalized"
+
+    def tracks(self) -> list[Track]:
+        return self.recorded
 
     def read(self, sector: int, count: int) -> bytes:
         self.reads.append(sector)

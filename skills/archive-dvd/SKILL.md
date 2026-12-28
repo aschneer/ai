@@ -65,6 +65,7 @@ Open every menu image.
 | Black or half-faded image | Animated menu: take a later frame |
 | FAILED, INCOMPLETE, MISSING | Report it. Unfinished files are in a `partial` folder |
 | INCOMPLETE, but MakeMKV said a title "is equal to" another "and was skipped" | If the skipped titles account for the whole difference, nothing is missing: the disc lists the same video twice. Move the MKVs out of `partial`. Date and name them with `recorded_dates` (`disc.py`), `set_mkv_date` and `clip_name` (`dates.py`). Then run `menus` |
+| No disc found, `Incorrect function`, or a disc with no files | It may be recorded but never finalized: use the `recover-disc` skill, "Discs that look empty" |
 | Different disc with the same name | Ask what to call it, then use `--name` |
 
 Report the folder, the MKV count against the disc's title count, and the menu page count.
