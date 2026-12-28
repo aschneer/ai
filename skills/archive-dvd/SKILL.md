@@ -1,0 +1,70 @@
+---
+name: archive-dvd
+description: Use when a home-video DVD is loaded or mentioned and should be copied, ripped, archived or backed up - making an ISO, extracting MKV clips, or saving DVD menu images, including from an existing ISO or VIDEO_TS folder. Currently supported on Windows only.
+---
+
+# Archive DVD
+
+**Currently supported on Windows only.** The scripts do not work as written on Linux: they
+cannot find MakeMKV or a loaded disc there. On a system other than Windows, say so before
+running anything.
+
+Each disc gets its own folder in the root (the folder holding this `.claude`),
+named exactly as the disc is:
+
+```
+<root>/<disc name>/makemkv/
+    <disc name>.iso
+    *.mkv              every title, minimum length 0, named by recording time
+    dvd_menus/*.png    one image per menu page, made from the ISO
+```
+
+Leave anything else in a disc folder (case photos, screenshots, other experiments) as it is.
+
+**Numbering always uses leading zeros** (`01`, `02`, ... `10`), in file names, folder names
+and any script change, so that sorting by name gives the right order.
+
+## Commands
+
+```
+python -I scripts/dvd.py <command>
+```
+
+Run from this skill's folder, or give the script's full path.
+
+| Command | Does |
+|---|---|
+| `all` | ISO, MKVs and menu images: the usual request |
+| `info` | Shows the loaded disc and its folder |
+| `iso` | Image only |
+| `mkv` | Titles only |
+| `menus` | Menu images from this disc's ISO |
+| `dates <DISC FOLDER>` | Recording dates and names onto existing MKVs, from the ISO, no disc needed |
+| `menus <SOURCE> <OUT>` | Menu images from any ISO or `VIDEO_TS` folder, no disc needed |
+
+`all`, `iso` and `mkv` take several minutes, so run them in the background and leave the
+disc in the drive. Rerunning skips finished steps.
+
+**MKVs are always extracted from the disc, never from the ISO:** the disc is the original
+source. If the disc cannot be read, report that and ask before using the ISO instead.
+
+Never raise `--minlength` above 0: MakeMKV's default of 120 seconds silently drops short clips.
+
+Each MKV is dated (inside the file and as its modified time) with when its title's first recording was made, and named for it
+(`2005_09_13_16H10M44S.mkv`, 24-hour clock). `all` does this; `mkv` does it if the ISO is already there.
+
+## Check before reporting
+
+Open every menu image.
+
+| What you see | What to do |
+|---|---|
+| Page numbers such as 1/3 | All pages must be there |
+| Thumbnails on the menus | One MKV title can hold several recordings: say so if the counts differ |
+| Black or half-faded image | Animated menu: take a later frame |
+| FAILED, INCOMPLETE, MISSING | Report it. Unfinished files are in a `partial` folder |
+| Different disc with the same name | Ask what to call it, then use `--name` |
+
+Report the folder, the MKV count against the disc's title count, and the menu page count.
+
+Requires MakeMKV and ffmpeg (`winget install ffmpeg`).

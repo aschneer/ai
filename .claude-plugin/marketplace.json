@@ -32,6 +32,12 @@
       "description": "Audits of a codebase's tests: behavioral coverage and requirements traceability",
       "source": "./",
       "skills": ["./skills/specmap", "./skills/testmap"]
+    },
+    {
+      "name": "disc",
+      "description": "Home-video DVD archiving and damaged data disc recovery; Windows only, needs Python, plus MakeMKV and ffmpeg for DVDs",
+      "source": "./",
+      "skills": ["./skills/archive-dvd", "./skills/recover-disc"]
     }
   ]
 }
